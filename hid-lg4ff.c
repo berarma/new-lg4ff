@@ -513,7 +513,9 @@ static void lg4ff_send_cmd(struct lg4ff_device_entry *entry, u8 *cmd)
 	DEBUG("send_cmd: %02X %02X %02X %02X %02X %02X %02X", cmd[0], cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6]);
 }
 
-static void lg4ff_update_slot(struct lg4ff_slot *slot, struct lg4ff_effect_parameters *parameters)
+static void lg4ff_update_slot(struct lg4ff_device_entry *entry,
+			      struct lg4ff_slot *slot,
+			      struct lg4ff_effect_parameters *parameters)
 {
 	u8 original_cmd[7];
 	int d1;
@@ -566,38 +568,83 @@ static void lg4ff_update_slot(struct lg4ff_slot *slot, struct lg4ff_effect_param
 				slot->current_cmd[2 + slot->id] = TRANSLATE_FORCE(parameters->level);
 				break;
 			case FF_SPRING:
-				d1 = SCALE_VALUE_U16(((parameters->d1) + 0x8000) & 0xffff, 11);
-				d2 = SCALE_VALUE_U16(((parameters->d2) + 0x8000) & 0xffff, 11);
-				s1 = parameters->k1 < 0;
-				s2 = parameters->k2 < 0;
-				k1 = abs(parameters->k1);
-				k2 = abs(parameters->k2);
-				if (k1 < 2048) {
-					d1 = 0;
+				if (entry->wdata.product_id == USB_DEVICE_ID_LOGITECH_WINGMAN_FFG) {
+					d1 = SCALE_VALUE_U16(((parameters->d1) + 0x8000) & 0xffff, 8);
+					d2 = SCALE_VALUE_U16(((parameters->d2) + 0x8000) & 0xffff, 8);
+					s1 = parameters->k1 < 0;
+					s2 = parameters->k2 < 0;
+					k1 = abs(parameters->k1);
+					k2 = abs(parameters->k2);
+					if (k1 < 2048) {
+						d1 = 0;
+					} else {
+						k1 -= 2048;
+					}
+					if (k2 < 2048) {
+						d2 = 255;
+					} else {
+						k2 -= 2048;
+					}
+					k1 = SCALE_COEFF(k1, 3);
+					k2 = SCALE_COEFF(k2, 3);
+					/* C293 swaps spring coefficient entries 5 and 6. */
+					if (k1 == 5)
+						k1 = 6;
+					else if (k1 == 6)
+						k1 = 5;
+					if (k2 == 5)
+						k2 = 6;
+					else if (k2 == 6)
+						k2 = 5;
+					slot->current_cmd[1] = 0x01;
+					slot->current_cmd[2] = d1;
+					slot->current_cmd[3] = d2;
+					slot->current_cmd[4] = (k2 << 4) | k1;
+					slot->current_cmd[5] = (s2 << 4) | s1;
+					slot->current_cmd[6] = SCALE_VALUE_U16(parameters->clip, 8);
 				} else {
-					k1 -= 2048;
+					d1 = SCALE_VALUE_U16(((parameters->d1) + 0x8000) & 0xffff, 11);
+					d2 = SCALE_VALUE_U16(((parameters->d2) + 0x8000) & 0xffff, 11);
+					s1 = parameters->k1 < 0;
+					s2 = parameters->k2 < 0;
+					k1 = abs(parameters->k1);
+					k2 = abs(parameters->k2);
+					if (k1 < 2048) {
+						d1 = 0;
+					} else {
+						k1 -= 2048;
+					}
+					if (k2 < 2048) {
+						d2 = 2047;
+					} else {
+						k2 -= 2048;
+					}
+					slot->current_cmd[1] = 0x0b;
+					slot->current_cmd[2] = d1 >> 3;
+					slot->current_cmd[3] = d2 >> 3;
+					slot->current_cmd[4] = (SCALE_COEFF(k2, 4) << 4) + SCALE_COEFF(k1, 4);
+					slot->current_cmd[5] = ((d2 & 7) << 5) + ((d1 & 7) << 1) + (s2 << 4) + s1;
+					slot->current_cmd[6] = SCALE_VALUE_U16(parameters->clip, 8);
 				}
-				if (k2 < 2048) {
-					d2 = 2047;
-				} else {
-					k2 -= 2048;
-				}
-				slot->current_cmd[1] = 0x0b;
-				slot->current_cmd[2] = d1 >> 3;
-				slot->current_cmd[3] = d2 >> 3;
-				slot->current_cmd[4] = (SCALE_COEFF(k2, 4) << 4) + SCALE_COEFF(k1, 4);
-				slot->current_cmd[5] = ((d2 & 7) << 5) + ((d1 & 7) << 1) + (s2 << 4) + s1;
-				slot->current_cmd[6] = SCALE_VALUE_U16(parameters->clip, 8);
 				break;
 			case FF_DAMPER:
 				s1 = parameters->k1 < 0;
 				s2 = parameters->k2 < 0;
-				slot->current_cmd[1] = 0x0c;
-				slot->current_cmd[2] = SCALE_COEFF(parameters->k1, 4);
-				slot->current_cmd[3] = s1;
-				slot->current_cmd[4] = SCALE_COEFF(parameters->k2, 4);
-				slot->current_cmd[5] = s2;
-				slot->current_cmd[6] = SCALE_VALUE_U16(parameters->clip, 8);
+				if (entry->wdata.product_id == USB_DEVICE_ID_LOGITECH_WINGMAN_FFG) {
+					slot->current_cmd[1] = 0x02;
+					slot->current_cmd[2] = SCALE_COEFF(parameters->k1, 3);
+					slot->current_cmd[3] = s1;
+					slot->current_cmd[4] = SCALE_COEFF(parameters->k2, 3);
+					slot->current_cmd[5] = s2;
+					slot->current_cmd[6] = 0;
+				} else {
+					slot->current_cmd[1] = 0x0c;
+					slot->current_cmd[2] = SCALE_COEFF(parameters->k1, 4);
+					slot->current_cmd[3] = s1;
+					slot->current_cmd[4] = SCALE_COEFF(parameters->k2, 4);
+					slot->current_cmd[5] = s2;
+					slot->current_cmd[6] = SCALE_VALUE_U16(parameters->clip, 8);
+				}
 				break;
 			case FF_FRICTION:
 				s1 = parameters->k1 < 0;
@@ -918,7 +965,7 @@ static __always_inline int lg4ff_timer(struct lg4ff_device_entry *entry)
 
 	for (i = 0; i < 4; i++) {
 		slot = &entry->slots[i];
-		lg4ff_update_slot(slot, &parameters[i]);
+		lg4ff_update_slot(entry, slot, &parameters[i]);
 		if (slot->is_updated) {
 			lg4ff_send_cmd(entry, slot->current_cmd);
 			slot->is_updated = 0;
@@ -1012,7 +1059,7 @@ static void lg4ff_init_slots(struct lg4ff_device_entry *entry)
 
 	for (i = 0; i < 4; i++) {
 		entry->slots[i].id = i;
-		lg4ff_update_slot(&entry->slots[i], &parameters);
+		lg4ff_update_slot(entry, &entry->slots[i], &parameters);
 		lg4ff_send_cmd(entry, entry->slots[i].current_cmd);
 		entry->slots[i].is_updated = 0;
 	}
